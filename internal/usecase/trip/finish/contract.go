@@ -21,3 +21,7 @@ type txManager interface {
 type events interface {
 	Completed(context.Context, uuid.UUID)
 }
+
+type positionRequests interface {
+	Cancel(context.Context, uuid.UUID)
+}

@@ -20,14 +20,18 @@ import (
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/http/requestinfo"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/http/response"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/http/trip/create"
+	"github.com/Kirill1705/m3305_vikhrenko_go/internal/http/trip/createposition"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/http/trip/finish"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/http/trip/get"
+	"github.com/Kirill1705/m3305_vikhrenko_go/internal/http/trip/listpositions"
 )
 
 type Dependencies struct {
 	Create         *create.Handler
 	Get            *get.Handler
 	Finish         *finish.Handler
+	CreatePosition *createposition.Handler
+	ListPositions  *listpositions.Handler
 	Readiness      readiness
 	Logger         *slog.Logger
 	TracerProvider trace.TracerProvider
@@ -99,6 +103,14 @@ func (h *Handler) GetTrip(w http.ResponseWriter, r *http.Request, id api.TripId)
 
 func (h *Handler) FinishTrip(w http.ResponseWriter, r *http.Request, id api.TripId) {
 	h.dependencies.Finish.Handle(w, r, id)
+}
+
+func (h *Handler) CreateTripPosition(w http.ResponseWriter, r *http.Request, id api.TripId) {
+	h.dependencies.CreatePosition.Handle(w, r, id)
+}
+
+func (h *Handler) ListTripPositions(w http.ResponseWriter, r *http.Request, id api.TripId) {
+	h.dependencies.ListPositions.Handle(w, r, id)
 }
 
 func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {

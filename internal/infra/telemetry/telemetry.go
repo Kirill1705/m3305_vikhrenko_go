@@ -27,12 +27,13 @@ type Telemetry struct {
 	Metrics   *sdkmetric.MeterProvider
 	created   metric.Int64Counter
 	completed metric.Int64Counter
+	saved     metric.Int64Counter
 }
 
 func New(ctx context.Context, cfg config.Config) (*Telemetry, error) {
 	logger := NewLogger(cfg.LogLevel, cfg.ServiceName)
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) { logger.Warn("telemetry export failed", "error", err) }))
-	res, err := resource.New(ctx, resource.WithFromEnv(), resource.WithAttributes(attribute.String("service.name", cfg.ServiceName), attribute.String("service.version", "lab-2")))
+	res, err := resource.New(ctx, resource.WithFromEnv(), resource.WithAttributes(attribute.String("service.name", cfg.ServiceName), attribute.String("service.version", "lab-3")))
 	if err != nil {
 		return nil, fmt.Errorf("create telemetry resource: %w", err)
 	}
@@ -51,9 +52,14 @@ func New(ctx context.Context, cfg config.Config) (*Telemetry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create completion counter: %w", err)
 	}
+	saved, err := meter.Int64Counter("tripgo.positions.saved", metric.WithUnit("{position}"))
+	if err != nil {
+		return nil, fmt.Errorf("create saved positions counter: %w", err)
+	}
 	created.Add(ctx, 0)
 	completed.Add(ctx, 0)
-	return &Telemetry{Logger: logger, Traces: traces, Metrics: metrics, created: created, completed: completed}, nil
+	saved.Add(ctx, 0)
+	return &Telemetry{Logger: logger, Traces: traces, Metrics: metrics, created: created, completed: completed, saved: saved}, nil
 }
 
 func exporters(ctx context.Context, cfg config.Config) (sdktrace.SpanExporter, sdkmetric.Exporter, error) {
@@ -92,6 +98,11 @@ func (telemetry *Telemetry) Created(ctx context.Context, id uuid.UUID) {
 func (telemetry *Telemetry) Completed(ctx context.Context, id uuid.UUID) {
 	telemetry.completed.Add(ctx, 1)
 	telemetry.Logger.InfoContext(ctx, "trip completed", "trip_id", id)
+}
+
+func (telemetry *Telemetry) PositionSaved(ctx context.Context, id uuid.UUID) {
+	telemetry.saved.Add(ctx, 1)
+	telemetry.Logger.InfoContext(ctx, "trip position saved", "trip_id", id)
 }
 
 func (telemetry *Telemetry) ObserveActive(count func(context.Context) (int64, error)) error {
