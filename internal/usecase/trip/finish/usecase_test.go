@@ -22,6 +22,7 @@ func TestFinish(t *testing.T) {
 			repo := NewMocktripRepository(controller)
 			tx := NewMocktxManager(controller)
 			events := NewMockevents(controller)
+			requests := NewMockpositionRequests(controller)
 			value := domain.Trip{Id: uuid.New(), Status: domain.StatusActive}
 			var expected error
 			if name == "completed" {
@@ -48,9 +49,10 @@ func TestFinish(t *testing.T) {
 				if expected == nil {
 					repo.EXPECT().AddStatusChange(gomock.Any(), value.Id, gomock.Any(), domain.StatusCompleted, domain.ReasonCompleted, gomock.Any()).Return(nil)
 					events.EXPECT().Completed(gomock.Any(), value.Id)
+					requests.EXPECT().Cancel(gomock.Any(), value.Id)
 				}
 			}
-			result, err := finish.New(repo, tx, events).Execute(context.Background(), value.Id)
+			result, err := finish.New(repo, tx, events, requests).Execute(context.Background(), value.Id)
 			if !errors.Is(err, expected) {
 				t.Fatalf("got %v, want %v", err, expected)
 			}

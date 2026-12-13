@@ -10,7 +10,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/config"
+	"github.com/Kirill1705/m3305_vikhrenko_go/internal/gateway/push"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/infra/telemetry"
+	"github.com/Kirill1705/m3305_vikhrenko_go/internal/worker/positions"
 )
 
 type Application struct {
@@ -19,6 +21,8 @@ type Application struct {
 	telemetry      *telemetry.Telemetry
 	cfg            config.Config
 	cancelRequests context.CancelFunc
+	positionPool   *positions.Pool
+	push           *push.Client
 }
 
 func (app *Application) Run(ctx context.Context) error {
@@ -28,6 +32,7 @@ func (app *Application) Run(ctx context.Context) error {
 		return errors.Join(fmt.Errorf("listen HTTP: %w", err), app.stop(ctx))
 	}
 
+	app.positionPool.Start(context.WithoutCancel(ctx))
 	serveErrors := make(chan error, 1)
 	go func() {
 		serveErrors <- app.server.Serve(listener)
@@ -61,6 +66,10 @@ func (app *Application) stop(parent context.Context) error {
 		result = errors.Join(fmt.Errorf("shutdown HTTP: %w", err), app.server.Close())
 	}
 	app.cancelRequests()
+	if err := app.positionPool.Stop(ctx); err != nil {
+		result = errors.Join(result, fmt.Errorf("stop position workers: %w", err))
+	}
+	app.push.Close()
 	if err := app.telemetry.Shutdown(ctx); err != nil {
 		app.telemetry.Logger.WarnContext(ctx, "telemetry shutdown failed", "error", err)
 	}

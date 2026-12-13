@@ -32,6 +32,7 @@ type Config struct {
 	DatabaseConnectTimeout  time.Duration
 	DatabaseQueryTimeout    time.Duration
 	IdempotencyTTL          time.Duration
+	Positions               Positions
 }
 
 func Load() (Config, error) {
@@ -115,6 +116,10 @@ func Load() (Config, error) {
 	}
 
 	if err := cfg.loadTelemetry(); err != nil {
+		return Config{}, err
+	}
+	cfg.Positions, err = loadPositions()
+	if err != nil {
 		return Config{}, err
 	}
 	return cfg, nil

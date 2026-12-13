@@ -22,9 +22,11 @@ type (
 )
 type queryTracer struct{ tracers map[tracerKey]*otelpgx.Tracer }
 
+const positionCollection = "trip_positions"
+
 func newQueryTracer(traces trace.TracerProvider, metrics metric.MeterProvider) *queryTracer {
 	result := &queryTracer{tracers: make(map[tracerKey]*otelpgx.Tracer)}
-	for _, collection := range []string{"", "trips", "trip_status_history", "trip_idempotency_keys"} {
+	for _, collection := range []string{"", "trips", "trip_status_history", "trip_idempotency_keys", positionCollection} {
 		for _, failed := range []bool{false, true} {
 			key := tracerKey{collection: collection, failed: failed}
 			errorType := ""
@@ -39,7 +41,7 @@ func newQueryTracer(traces trace.TracerProvider, metrics metric.MeterProvider) *
 
 func (tracer *queryTracer) TraceQueryStart(ctx context.Context, connection *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	collection := ""
-	for _, table := range []string{"trip_idempotency_keys", "trip_status_history", "trips"} {
+	for _, table := range []string{"trip_idempotency_keys", "trip_status_history", positionCollection, "trips"} {
 		if strings.Contains(data.SQL, table) {
 			collection = table
 			break

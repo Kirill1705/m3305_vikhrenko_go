@@ -14,10 +14,11 @@ type Usecase struct {
 	repository tripRepository
 	tx         txManager
 	events     events
+	requests   positionRequests
 }
 
-func New(repository tripRepository, tx txManager, events events) *Usecase {
-	return &Usecase{repository: repository, tx: tx, events: events}
+func New(repository tripRepository, tx txManager, events events, requests positionRequests) *Usecase {
+	return &Usecase{repository: repository, tx: tx, events: events, requests: requests}
 }
 
 func (service *Usecase) Execute(ctx context.Context, id uuid.UUID) (domain.Trip, error) {
@@ -40,6 +41,7 @@ func (service *Usecase) Execute(ctx context.Context, id uuid.UUID) (domain.Trip,
 	if err != nil {
 		return domain.Trip{}, fmt.Errorf("finish trip: %w", err)
 	}
+	service.requests.Cancel(ctx, trip.Id)
 	service.events.Completed(ctx, trip.Id)
 	return trip, nil
 }

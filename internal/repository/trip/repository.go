@@ -68,7 +68,7 @@ func (repository *Repository) GetForUpdate(ctx context.Context, id uuid.UUID) (d
 
 func (repository *Repository) get(ctx context.Context, id uuid.UUID, forUpdate bool) (domain.Trip, error) {
 	query := sq.Select("id", "user_id", "driver_id", "start_latitude", "start_longitude",
-		"end_latitude", "end_longitude", "price", "status", "started_at", "finished_at").
+		"end_latitude", "end_longitude", "price", "status", "started_at", "finished_at", "last_position_at").
 		From("trips").Where(sq.Eq{"id": id}).PlaceholderFormat(sq.Dollar)
 	if forUpdate {
 		query = query.Suffix("FOR UPDATE")
@@ -85,7 +85,7 @@ func (repository *Repository) get(ctx context.Context, id uuid.UUID, forUpdate b
 		&trip.Id, &trip.UserId, &trip.DriverId,
 		&trip.StartPoint.Latitude, &trip.StartPoint.Longitude,
 		&trip.EndPoint.Latitude, &trip.EndPoint.Longitude,
-		&trip.Price, &trip.Status, &trip.StartedAt, &finishedAt,
+		&trip.Price, &trip.Status, &trip.StartedAt, &finishedAt, &trip.LastPositionAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Trip{}, domain.ErrTripNotFound
@@ -97,6 +97,9 @@ func (repository *Repository) get(ctx context.Context, id uuid.UUID, forUpdate b
 	if finishedAt != nil {
 		finished := finishedAt.UTC()
 		trip.FinishedAt = &finished
+	}
+	if trip.LastPositionAt != nil {
+		*trip.LastPositionAt = trip.LastPositionAt.UTC()
 	}
 	return trip, nil
 }

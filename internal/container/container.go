@@ -11,17 +11,23 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/config"
+	"github.com/Kirill1705/m3305_vikhrenko_go/internal/gateway/push"
 	transport "github.com/Kirill1705/m3305_vikhrenko_go/internal/http"
 	createhandler "github.com/Kirill1705/m3305_vikhrenko_go/internal/http/trip/create"
+	createpositionhandler "github.com/Kirill1705/m3305_vikhrenko_go/internal/http/trip/createposition"
 	finishhandler "github.com/Kirill1705/m3305_vikhrenko_go/internal/http/trip/finish"
 	gethandler "github.com/Kirill1705/m3305_vikhrenko_go/internal/http/trip/get"
+	listpositionshandler "github.com/Kirill1705/m3305_vikhrenko_go/internal/http/trip/listpositions"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/infra/postgres"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/infra/postgres/transaction"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/infra/telemetry"
 	repository "github.com/Kirill1705/m3305_vikhrenko_go/internal/repository/trip"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/usecase/trip/create"
+	"github.com/Kirill1705/m3305_vikhrenko_go/internal/usecase/trip/createposition"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/usecase/trip/finish"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/usecase/trip/get"
+	"github.com/Kirill1705/m3305_vikhrenko_go/internal/usecase/trip/listpositions"
+	"github.com/Kirill1705/m3305_vikhrenko_go/internal/worker/positions"
 )
 
 func New(ctx context.Context, cfg config.Config) (_ *Application, err error) {
@@ -55,10 +61,24 @@ func New(ctx context.Context, cfg config.Config) (_ *Application, err error) {
 	}
 	repo := repository.NewRepository(pool, cfg.DatabaseQueryTimeout)
 	tx := transaction.NewTransactionManager(pool, cfg.DatabaseQueryTimeout)
+	pushClient := push.New(cfg.Positions.PushURL, cfg.Positions.PushTimeout, signals.Traces.Tracer("tripgo/push"))
+	positionPool, err := positions.New(positions.Config{
+		CheckInterval: cfg.Positions.CheckInterval, StaleAfter: cfg.Positions.StaleAfter,
+		BatchSize: cfg.Positions.BatchSize,
+		Workers:   cfg.Positions.Workers, QueueSize: cfg.Positions.QueueSize,
+	}, repo, pushClient, signals.Logger, signals.Traces.Tracer("tripgo/positions"), signals.Metrics.Meter("tripgo/positions"))
+	if err != nil {
+		return nil, err
+	}
 	createUsecase := create.New(repo, tx, signals, cfg.IdempotencyTTL)
 	getUsecase := get.New(repo)
-	finishUsecase := finish.New(repo, tx, signals)
-	handler, err := transport.NewHandler(transport.Dependencies{Create: createhandler.New(createUsecase), Get: gethandler.New(getUsecase), Finish: finishhandler.New(finishUsecase), Readiness: pool, Logger: signals.Logger, TracerProvider: signals.Traces, MeterProvider: signals.Metrics}, cfg.DatabaseQueryTimeout, cfg.HTTPMaxBodyBytes)
+	finishUsecase := finish.New(repo, tx, signals, positionPool)
+	handler, err := transport.NewHandler(transport.Dependencies{
+		Create: createhandler.New(createUsecase), Get: gethandler.New(getUsecase), Finish: finishhandler.New(finishUsecase),
+		CreatePosition: createpositionhandler.New(createposition.New(repo, tx, positionPool, signals)),
+		ListPositions:  listpositionshandler.New(listpositions.New(repo)),
+		Readiness:      pool, Logger: signals.Logger, TracerProvider: signals.Traces, MeterProvider: signals.Metrics,
+	}, cfg.DatabaseQueryTimeout, cfg.HTTPMaxBodyBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -67,5 +87,8 @@ func New(ctx context.Context, cfg config.Config) (_ *Application, err error) {
 	}
 	requestCtx, cancelRequests := context.WithCancel(context.WithoutCancel(ctx))
 	server := &http.Server{Addr: cfg.HTTPAddr, Handler: handler, ReadTimeout: cfg.HTTPReadTimeout, ReadHeaderTimeout: cfg.HTTPReadHeaderTimeout, WriteTimeout: cfg.HTTPWriteTimeout, IdleTimeout: cfg.HTTPIdleTimeout, ErrorLog: slog.NewLogLogger(signals.Logger.Handler(), slog.LevelError), BaseContext: func(net.Listener) context.Context { return requestCtx }}
-	return &Application{server: server, pool: pool, telemetry: signals, cfg: cfg, cancelRequests: cancelRequests}, nil
+	return &Application{
+		server: server, pool: pool, telemetry: signals, cfg: cfg, cancelRequests: cancelRequests,
+		positionPool: positionPool, push: pushClient,
+	}, nil
 }
