@@ -19,7 +19,7 @@ type txManager interface {
 	Do(context.Context, func(context.Context) error) error
 }
 type events interface {
-	Completed(context.Context, uuid.UUID)
+	Completed(context.Context, domain.Trip)
 }
 
 type positionRequests interface {

@@ -2,7 +2,7 @@ package config
 
 import (
 	"fmt"
-	"net/url"
+	"net"
 	"os"
 	"strconv"
 	"time"
@@ -14,7 +14,7 @@ type Positions struct {
 	BatchSize     int
 	Workers       int
 	QueueSize     int
-	PushURL       string
+	PushAddr      string
 	PushTimeout   time.Duration
 }
 
@@ -58,15 +58,13 @@ func loadPositions() (Positions, error) {
 		}
 		*setting.value = value
 	}
-	pushURL, err := required("PUSH_HTTP_URL")
+	addr, err := required("PUSH_GRPC_ADDR")
 	if err != nil {
 		return Positions{}, err
 	}
-	endpoint, err := url.ParseRequestURI(pushURL)
-	if err != nil || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" ||
-		(endpoint.Scheme != "http" && endpoint.Scheme != "https") {
-		return Positions{}, fmt.Errorf("PUSH_HTTP_URL must be an HTTP or HTTPS base URL")
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		return Positions{}, fmt.Errorf("PUSH_GRPC_ADDR must have host:port format: %w", err)
 	}
-	cfg.PushURL = pushURL
+	cfg.PushAddr = addr
 	return cfg, nil
 }

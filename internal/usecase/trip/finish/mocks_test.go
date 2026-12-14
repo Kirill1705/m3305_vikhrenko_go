@@ -149,7 +149,7 @@ func (m *Mockevents) EXPECT() *MockeventsMockRecorder {
 }
 
 // Completed mocks base method.
-func (m *Mockevents) Completed(arg0 context.Context, arg1 uuid.UUID) {
+func (m *Mockevents) Completed(arg0 context.Context, arg1 trip.Trip) {
 	m.ctrl.T.Helper()
 	m.ctrl.Call(m, "Completed", arg0, arg1)
 }

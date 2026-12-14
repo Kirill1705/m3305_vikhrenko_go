@@ -52,8 +52,8 @@ func TestFindStale(t *testing.T) {
 
 type positionEffects struct{}
 
-func (positionEffects) Cancel(context.Context, uuid.UUID)        {}
-func (positionEffects) PositionSaved(context.Context, uuid.UUID) {}
+func (positionEffects) Cancel(context.Context, uuid.UUID)              {}
+func (positionEffects) PositionSaved(context.Context, domain.Position) {}
 
 type failUpdate struct {
 	*repository.Repository

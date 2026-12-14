@@ -17,6 +17,8 @@ type Config struct {
 	OTLPEndpoint          string
 	OTLPProtocol          string
 	HTTPAddr              string
+	GRPCAddr              string
+	Messaging             Messaging
 	HTTPReadTimeout       time.Duration
 	HTTPReadHeaderTimeout time.Duration
 	HTTPWriteTimeout      time.Duration
@@ -50,6 +52,18 @@ func Load() (Config, error) {
 	portNumber, err := strconv.ParseUint(port, 10, 16)
 	if err != nil || portNumber == 0 {
 		return Config{}, fmt.Errorf("HTTP_ADDR port must be an integer between 1 and 65535")
+	}
+
+	cfg.GRPCAddr, err = required("GRPC_ADDR")
+	if err != nil {
+		return Config{}, err
+	}
+	if _, _, err := net.SplitHostPort(cfg.GRPCAddr); err != nil {
+		return Config{}, fmt.Errorf("GRPC_ADDR must have host:port format: %w", err)
+	}
+	cfg.Messaging, err = loadMessaging()
+	if err != nil {
+		return Config{}, err
 	}
 
 	cfg.DatabaseURL, err = required("DATABASE_URL")

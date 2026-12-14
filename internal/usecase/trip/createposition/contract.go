@@ -25,5 +25,5 @@ type positionRequests interface {
 }
 
 type events interface {
-	PositionSaved(context.Context, uuid.UUID)
+	PositionSaved(context.Context, domain.Position)
 }

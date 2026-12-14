@@ -51,6 +51,10 @@ linters:
               desc: домен не знает про телеметрию
             - pkg: github.com/Kirill1705/m3305_vikhrenko_go/api
               desc: домен не знает DTO транспорта
+            - pkg: google.golang.org/grpc
+              desc: домен не знает про gRPC
+            - pkg: github.com/Kirill1705/m3305_vikhrenko_go/internal/generated
+              desc: домен не знает protobuf DTO
         usecase:
           files:
             - "**/internal/usecase/**"
@@ -66,9 +70,16 @@ linters:
 
             - pkg: github.com/Kirill1705/m3305_vikhrenko_go/api
               desc: usecase не знает DTO транспорта
+            - pkg: google.golang.org/grpc
+              desc: usecase не знает про gRPC
+            - pkg: github.com/twmb/franz-go
+              desc: usecase не зависит от брокера
+            - pkg: github.com/Kirill1705/m3305_vikhrenko_go/internal/generated
+              desc: usecase не знает protobuf DTO
         http:
           files:
             - "**/internal/http/**"
+            - "**/internal/grpc/**"
           deny:
             - pkg: github.com/Kirill1705/m3305_vikhrenko_go/internal/repository
               desc: транспорт работает через usecase

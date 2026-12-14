@@ -11,6 +11,7 @@ import (
 )
 
 type tripRepository interface {
+	ClaimCommand(context.Context, uuid.UUID, uuid.UUID) (bool, error)
 	Insert(context.Context, domain.Trip) error
 	AddStatusChange(context.Context, uuid.UUID, *domain.Status, domain.Status, string, time.Time) error
 	ClaimIdempotency(context.Context, uuid.UUID, []byte, time.Duration) ([]byte, bool, error)

@@ -33,7 +33,7 @@ type Telemetry struct {
 func New(ctx context.Context, cfg config.Config) (*Telemetry, error) {
 	logger := NewLogger(cfg.LogLevel, cfg.ServiceName)
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) { logger.Warn("telemetry export failed", "error", err) }))
-	res, err := resource.New(ctx, resource.WithFromEnv(), resource.WithAttributes(attribute.String("service.name", cfg.ServiceName), attribute.String("service.version", "lab-3")))
+	res, err := resource.New(ctx, resource.WithFromEnv(), resource.WithAttributes(attribute.String("service.name", cfg.ServiceName), attribute.String("service.version", "lab-4")))
 	if err != nil {
 		return nil, fmt.Errorf("create telemetry resource: %w", err)
 	}

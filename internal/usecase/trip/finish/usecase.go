@@ -42,6 +42,6 @@ func (service *Usecase) Execute(ctx context.Context, id uuid.UUID) (domain.Trip,
 		return domain.Trip{}, fmt.Errorf("finish trip: %w", err)
 	}
 	service.requests.Cancel(ctx, trip.Id)
-	service.events.Completed(ctx, trip.Id)
+	service.events.Completed(ctx, trip)
 	return trip, nil
 }
