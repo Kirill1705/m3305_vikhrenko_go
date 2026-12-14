@@ -57,6 +57,21 @@ func (mr *MocktripRepositoryMockRecorder) AddStatusChange(arg0, arg1, arg2, arg3
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddStatusChange", reflect.TypeOf((*MocktripRepository)(nil).AddStatusChange), arg0, arg1, arg2, arg3, arg4, arg5)
 }
 
+// ClaimCommand mocks base method.
+func (m *MocktripRepository) ClaimCommand(arg0 context.Context, arg1, arg2 uuid.UUID) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClaimCommand", arg0, arg1, arg2)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ClaimCommand indicates an expected call of ClaimCommand.
+func (mr *MocktripRepositoryMockRecorder) ClaimCommand(arg0, arg1, arg2 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimCommand", reflect.TypeOf((*MocktripRepository)(nil).ClaimCommand), arg0, arg1, arg2)
+}
+
 // ClaimIdempotency mocks base method.
 func (m *MocktripRepository) ClaimIdempotency(arg0 context.Context, arg1 uuid.UUID, arg2 []byte, arg3 time.Duration) ([]byte, bool, error) {
 	m.ctrl.T.Helper()

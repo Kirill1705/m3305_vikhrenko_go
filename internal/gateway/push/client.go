@@ -1,98 +1,50 @@
 package push
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/trace"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
 	domain "github.com/Kirill1705/m3305_vikhrenko_go/internal/domain/trip"
+	pushv1 "github.com/Kirill1705/m3305_vikhrenko_go/internal/generated/push/v1"
 )
 
 type Client struct {
-	endpoint string
-	http     *http.Client
-	tracer   trace.Tracer
+	conn    *grpc.ClientConn
+	stub    pushv1.PushServiceClient
+	timeout time.Duration
 }
 
-type request struct {
-	RequestID   uuid.UUID         `json:"request_id"`
-	RecipientID uuid.UUID         `json:"recipient_id"`
-	Kind        string            `json:"kind"`
-	Data        map[string]string `json:"data"`
-}
-
-func New(baseURL string, timeout time.Duration, tracer trace.Tracer) *Client {
-	client := &http.Client{
-		Transport:     &http.Transport{},
-		Timeout:       timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+func New(addr string, timeout time.Duration, observe grpc.UnaryClientInterceptor) (*Client, error) {
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithUnaryInterceptor(observe))
+	if err != nil {
+		return nil, fmt.Errorf("create Push Service connection: %w", err)
 	}
-	return &Client{endpoint: strings.TrimRight(baseURL, "/") + "/api/v1/push", http: client, tracer: tracer}
+	return &Client{conn: conn, stub: pushv1.NewPushServiceClient(conn), timeout: timeout}, nil
 }
 
-func (client *Client) RequestPosition(ctx context.Context, trip domain.StaleTrip) (err error) {
-	ctx, span := client.tracer.Start(ctx, "POST /api/v1/push", trace.WithSpanKind(trace.SpanKindClient))
-	defer func() {
-		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, err.Error())
-		}
-		span.End()
-	}()
+func (client *Client) RequestPosition(ctx context.Context, trip domain.StaleTrip) error {
+	ctx, cancel := context.WithTimeout(ctx, client.timeout)
+	defer cancel()
 	id, err := uuid.NewRandom()
 	if err != nil {
 		return fmt.Errorf("generate push request ID: %w", err)
 	}
-	body, err := json.Marshal(request{
-		RequestID: id, RecipientID: trip.DriverID, Kind: "REQUEST_POSITION",
+	_, err = client.stub.SendPush(ctx, &pushv1.SendPushRequest{
+		RequestId: id.String(), RecipientId: trip.DriverID.String(),
+		Kind: pushv1.PushKind_PUSH_KIND_REQUEST_POSITION,
 		Data: map[string]string{"trip_id": trip.TripID.String()},
 	})
 	if err != nil {
-		return fmt.Errorf("encode push request: %w", err)
+		return fmt.Errorf("send position request (%s): %w", status.Code(err), err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, client.endpoint, bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("build push request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	propagation.TraceContext{}.Inject(ctx, propagation.HeaderCarrier(req.Header))
-	resp, err := client.http.Do(req)
-	if err != nil {
-		return fmt.Errorf("send push request: %w", err)
-	}
-	defer func() {
-		if closeErr := resp.Body.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close push response: %w", closeErr))
-		}
-	}()
-	span.SetAttributes(attribute.Int("http.response.status_code", resp.StatusCode))
-	if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, 4096)); err != nil {
-		return fmt.Errorf("read push response: %w", err)
-	}
-	switch {
-	case resp.StatusCode == http.StatusAccepted:
-		return nil
-	case resp.StatusCode >= 500:
-		return fmt.Errorf("push service failure: HTTP %d", resp.StatusCode)
-	case resp.StatusCode >= 400:
-		return fmt.Errorf("push request rejected: HTTP %d", resp.StatusCode)
-	default:
-		return fmt.Errorf("unexpected push response: HTTP %d", resp.StatusCode)
-	}
+	return nil
 }
 
-func (client *Client) Close() {
-	client.http.CloseIdleConnections()
-}
+func (client *Client) Close() error { return client.conn.Close() }

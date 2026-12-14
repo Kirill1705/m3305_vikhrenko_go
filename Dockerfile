@@ -19,6 +19,7 @@ COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certifica
 USER 65532:65532
 
 EXPOSE 8080
+EXPOSE 9091
 STOPSIGNAL SIGTERM
 
 ENTRYPOINT ["/trip-service"]

@@ -186,7 +186,7 @@ func (m *Mockevents) EXPECT() *MockeventsMockRecorder {
 }
 
 // PositionSaved mocks base method.
-func (m *Mockevents) PositionSaved(arg0 context.Context, arg1 uuid.UUID) {
+func (m *Mockevents) PositionSaved(arg0 context.Context, arg1 trip.Position) {
 	m.ctrl.T.Helper()
 	m.ctrl.Call(m, "PositionSaved", arg0, arg1)
 }

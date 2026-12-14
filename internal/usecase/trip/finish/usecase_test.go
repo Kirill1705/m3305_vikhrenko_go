@@ -48,7 +48,9 @@ func TestFinish(t *testing.T) {
 				})
 				if expected == nil {
 					repo.EXPECT().AddStatusChange(gomock.Any(), value.Id, gomock.Any(), domain.StatusCompleted, domain.ReasonCompleted, gomock.Any()).Return(nil)
-					events.EXPECT().Completed(gomock.Any(), value.Id)
+					events.EXPECT().Completed(gomock.Any(), gomock.Cond(func(trip domain.Trip) bool {
+						return trip.Id == value.Id && trip.Status == domain.StatusCompleted && trip.FinishedAt != nil
+					}))
 					requests.EXPECT().Cancel(gomock.Any(), value.Id)
 				}
 			}

@@ -1,17 +1,22 @@
 SHELL := /bin/sh
 GO ?= go
 GOLANGCI_LINT ?= golangci-lint
+PROTOC ?= protoc
+PROTO_INCLUDE ?= /usr/include
 
 DOCKER ?= docker
-DOCKER_IMAGE ?= trip-service:lab3
-DOCKER_CONTAINER ?= tripgo-lab3
+DOCKER_IMAGE ?= trip-service:lab4
+DOCKER_CONTAINER ?= tripgo-lab4
 DOCKER_STOP_TIMEOUT ?= 30
 DOCKER_BUILD_NETWORK ?= host
 DOCKER_ENV := HTTP_ADDR LOG_LEVEL SHUTDOWN_TIMEOUT HTTP_READ_TIMEOUT HTTP_READ_HEADER_TIMEOUT \
 	HTTP_WRITE_TIMEOUT HTTP_IDLE_TIMEOUT HTTP_MAX_BODY_BYTES DATABASE_URL DATABASE_MAX_CONNS \
 	DATABASE_MIN_CONNS DATABASE_MAX_CONN_LIFETIME DATABASE_CONNECT_TIMEOUT DATABASE_QUERY_TIMEOUT IDEMPOTENCY_TTL \
 	OTEL_SERVICE_NAME OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_PROTOCOL OTEL_RESOURCE_ATTRIBUTES OTEL_TRACES_SAMPLER OTEL_METRIC_EXPORT_INTERVAL
-DOCKER_ENV += POSITION_CHECK_INTERVAL POSITION_STALE_AFTER POSITION_SCAN_BATCH_SIZE POSITION_WORKERS POSITION_QUEUE_SIZE PUSH_HTTP_URL PUSH_REQUEST_TIMEOUT
+DOCKER_ENV += POSITION_CHECK_INTERVAL POSITION_STALE_AFTER POSITION_SCAN_BATCH_SIZE POSITION_WORKERS POSITION_QUEUE_SIZE PUSH_REQUEST_TIMEOUT
+DOCKER_ENV += GRPC_ADDR PUSH_GRPC_ADDR BROKER_BROKERS TRIP_EVENTS_TOPIC TRIP_COMMANDS_TOPIC TRIP_COMMANDS_DLQ_TOPIC CONSUMER_GROUP BROKER_TIMEOUT
+PUSH_PROTO := push/v1/push.proto
+PUSH_GO_MAP := M$(PUSH_PROTO)=github.com/Kirill1705/m3305_vikhrenko_go/internal/generated/push/v1
 
 ifneq ($(wildcard .env.example),)
 include .env.example
@@ -21,11 +26,19 @@ include .env
 endif
 export
 
-.PHONY: generate migrate migrate-down migrate-status run build test docker-build docker-run test-integration lint fmt
+.PHONY: generate generate-proto migrate migrate-down migrate-status run build test docker-build docker-run test-integration lint fmt
 
-generate:
+generate: generate-proto
 	$(GO) tool oapi-codegen --config api/oapi-codegen.yaml contracts/openapi/trip-service.openapi.yaml
 	$(GO) generate ./internal/...
+
+generate-proto:
+	mkdir -p bin internal/generated
+	$(GO) build -o bin/ google.golang.org/protobuf/cmd/protoc-gen-go google.golang.org/grpc/cmd/protoc-gen-go-grpc
+	PATH="$(CURDIR)/bin:$$PATH" $(PROTOC) -I contracts/proto -I "$(PROTO_INCLUDE)" \
+		--go_out=internal/generated --go_opt=paths=source_relative --go_opt=$(PUSH_GO_MAP) \
+		--go-grpc_out=internal/generated --go-grpc_opt=paths=source_relative --go-grpc_opt=$(PUSH_GO_MAP) \
+		trip/v1/trip_service.proto $(PUSH_PROTO)
 
 migrate:
 	@GOOSE_DRIVER=postgres GOOSE_DBSTRING="$$DATABASE_URL" $(GO) tool goose -dir migrations up

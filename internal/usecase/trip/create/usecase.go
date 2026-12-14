@@ -93,6 +93,10 @@ func (service *Usecase) create(ctx context.Context, data domain.TripData) (domai
 	if err != nil {
 		return domain.Trip{}, fmt.Errorf("generate trip id: %w", err)
 	}
+	return service.insert(ctx, id, data)
+}
+
+func (service *Usecase) insert(ctx context.Context, id uuid.UUID, data domain.TripData) (domain.Trip, error) {
 	trip := domain.Trip{
 		Id:         id,
 		UserId:     data.UserId,

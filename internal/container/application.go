@@ -8,10 +8,15 @@ import (
 	"net/http"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/health"
 
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/config"
+	"github.com/Kirill1705/m3305_vikhrenko_go/internal/consumer/tripcommands"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/gateway/push"
+	"github.com/Kirill1705/m3305_vikhrenko_go/internal/infra/kafka"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/infra/telemetry"
+	"github.com/Kirill1705/m3305_vikhrenko_go/internal/subscriptions"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/worker/positions"
 )
 
@@ -23,6 +28,11 @@ type Application struct {
 	cancelRequests context.CancelFunc
 	positionPool   *positions.Pool
 	push           *push.Client
+	rpc            *grpc.Server
+	rpcHealth      *health.Server
+	watch          *subscriptions.Positions
+	publisher      *kafka.Publisher
+	consumer       *tripcommands.Consumer
 }
 
 func (app *Application) Run(ctx context.Context) error {
@@ -32,19 +42,26 @@ func (app *Application) Run(ctx context.Context) error {
 		return errors.Join(fmt.Errorf("listen HTTP: %w", err), app.stop(ctx))
 	}
 
+	rpcListener, err := listenerConfig.Listen(ctx, "tcp", app.cfg.GRPCAddr)
+	if err != nil {
+		return errors.Join(fmt.Errorf("listen gRPC: %w", err), listener.Close(), app.stop(ctx))
+	}
+
 	app.positionPool.Start(context.WithoutCancel(ctx))
-	serveErrors := make(chan error, 1)
+	app.consumer.Start(context.WithoutCancel(ctx))
+	serveErrors := make(chan error, 2)
+	go func() { serveErrors <- app.rpc.Serve(rpcListener) }()
 	go func() {
 		serveErrors <- app.server.Serve(listener)
 	}()
-	app.telemetry.Logger.Info("service started", "http_addr", listener.Addr().String())
+	app.telemetry.Logger.Info("service started", "http_addr", listener.Addr().String(), "grpc_addr", rpcListener.Addr().String())
 
 	var serveError error
 	select {
 	case <-ctx.Done():
 		app.telemetry.Logger.Info("stopping service")
 	case err := <-serveErrors:
-		if !errors.Is(err, http.ErrServerClosed) {
+		if err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, grpc.ErrServerStopped) {
 			serveError = fmt.Errorf("serve HTTP: %w", err)
 		}
 	}
@@ -60,19 +77,36 @@ func (app *Application) Run(ctx context.Context) error {
 func (app *Application) stop(parent context.Context) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), app.cfg.ShutdownTimeout)
 	defer cancel()
+	app.rpcHealth.Shutdown()
+	app.watch.Close()
+	rpcStopped := make(chan struct{})
+	go func() {
+		app.rpc.GracefulStop()
+		close(rpcStopped)
+	}()
 	var result error
 	if err := app.server.Shutdown(ctx); err != nil {
 		app.cancelRequests()
 		result = errors.Join(fmt.Errorf("shutdown HTTP: %w", err), app.server.Close())
 	}
 	app.cancelRequests()
+	select {
+	case <-rpcStopped:
+	case <-ctx.Done():
+		app.rpc.Stop()
+		result = errors.Join(result, fmt.Errorf("shutdown gRPC: %w", ctx.Err()))
+	}
+	if err := app.consumer.Stop(ctx); err != nil {
+		result = errors.Join(result, fmt.Errorf("stop Kafka consumer: %w", err))
+	}
 	if err := app.positionPool.Stop(ctx); err != nil {
 		result = errors.Join(result, fmt.Errorf("stop position workers: %w", err))
 	}
-	app.push.Close()
+	result = errors.Join(result, app.push.Close())
 	if err := app.telemetry.Shutdown(ctx); err != nil {
 		app.telemetry.Logger.WarnContext(ctx, "telemetry shutdown failed", "error", err)
 	}
+	app.publisher.Close()
 	closed := make(chan struct{})
 	go func() { app.pool.Close(); close(closed) }()
 	select {

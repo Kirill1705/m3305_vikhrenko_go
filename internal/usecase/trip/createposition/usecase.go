@@ -42,6 +42,6 @@ func (service *Usecase) Execute(ctx context.Context, position domain.Position) (
 		return domain.Position{}, fmt.Errorf("save position: %w", err)
 	}
 	service.requests.Cancel(ctx, position.TripID)
-	service.events.PositionSaved(ctx, position.TripID)
+	service.events.PositionSaved(ctx, position)
 	return position, nil
 }

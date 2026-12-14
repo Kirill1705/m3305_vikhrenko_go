@@ -35,7 +35,7 @@ func TestPositionSavedAfterCommit(t *testing.T) {
 				t.Error("queued request was cancelled before commit")
 			}
 		}),
-		events.EXPECT().PositionSaved(gomock.Any(), point.TripID),
+		events.EXPECT().PositionSaved(gomock.Any(), domain.Position{ID: id, TripID: point.TripID, RecordedAt: point.RecordedAt}),
 	)
 	got, err := createposition.New(repo, tx, requests, events).Execute(t.Context(), point)
 	if err != nil || got.ID != id {

@@ -1,24 +1,107 @@
+# TripGo — лабораторная работа 4
+
+HTTP и gRPC вызывают одни и те же сценарии создания, чтения и завершения поездок,
+записи координаты и получения маршрута. Опрос координат теперь вызывает Push
+Service по gRPC. Через Kafka сервис принимает команды на создание поездок,
+публикует события о завершении и отправляет необработанные команды в DLQ.
+
+Если кластер ещё не поднят, начните с `tripgoctl cluster start`. При нестандартном
+пути к `timestamp.proto` задайте `PROTO_INCLUDE` каталогом, который содержит
+`google/protobuf/`. Интеграционные тесты используют PostgreSQL и Redpanda из
+`.env`. Временные схема, топики и группа теста имеют уникальные имена.
+
+| Переменная | Значение по умолчанию или источник |
+|---|---|
+| `GRPC_ADDR` | `:9091` |
+| `PUSH_GRPC_ADDR` | `.env` из окружения курса |
+| `PUSH_REQUEST_TIMEOUT` | `1s` |
+| `BROKER_BROKERS` | Список `host:port` через запятую из `.env` |
+| `TRIP_EVENTS_TOPIC` | `trip.events.v1` |
+| `TRIP_COMMANDS_TOPIC` | `trip.commands.v1` |
+| `TRIP_COMMANDS_DLQ_TOPIC` | `trip.commands.v1.dlq` |
+| `CONSUMER_GROUP` | `trip-service` |
+| `BROKER_TIMEOUT` | `3s` для публикации, коммита оффсета и запроса лага |
+
+## gRPC
+
+`tripgo.trip.v1.TripService` предоставляет `CreateTrip`, `GetTrip`, `FinishTrip`,
+`AddPosition`, `ListPositions` и поток `WatchTripPositions`. Для `ListPositions`
+возвращается полный маршрут, как в HTTP. Номера полей фильтрации из заготовки
+зарезервированы. Обработчики находятся вместе в `internal/grpc/trip`: они
+преобразуют protobuf в доменные типы и делят один маппинг ошибок. Клиент
+Push Service использует одно gRPC-соединение и прежний интерфейс воркера.
+HTTP-реализация исходящего гейтвея заменена на gRPC. В локальном стенде gRPC
+работает без TLS, включены стандартный health check и reflection.
+
+| Ошибка | Код gRPC |
+|---|---|
+| Валидация | `INVALID_ARGUMENT` |
+| Поездка отсутствует | `NOT_FOUND` |
+| Поездка завершена | `FAILED_PRECONDITION` |
+| Водитель занят | `ALREADY_EXISTS` |
+| Техническая ошибка | `INTERNAL` |
+
+```sh
+grpcurl -plaintext localhost:9091 list
+grpcurl -plaintext -d '{"service":"tripgo.trip.v1.TripService"}' localhost:9091 grpc.health.v1.Health/Check
+grpcurl -plaintext -d '{"trip_id":"<UUID поездки>"}' localhost:9091 tripgo.trip.v1.TripService/WatchTripPositions
+```
+
+В поток идут точки, сохранённые после подписки. Для истории сначала вызовите
+`ListPositions`. У каждого подписчика буфер на 16 точек. При переполнении
+отключается только этот клиент с `RESOURCE_EXHAUSTED`. Сохранение координаты
+продолжается, завершение поездки закрывает потоки, остановка сервиса закрывает
+подписки перед `GracefulStop`. Отправка идёт в отдельной горутине потока, чтобы
+обработчик мог закрыть RPC, даже если сеть задержала запись. При закрытии RPC
+gRPC разблокирует отправку.
+
+## Kafka и обработка ошибок
+
+| Топик | Ключ | Заголовки |
+|---|---|---|
+| `trip.events.v1` | `trip_id` | `event_type=trip.completed`, `event_id`, `content-type`, `traceparent` |
+| `trip.commands.v1` | `driver_id` | `content-type`, опционально `traceparent` и `tracestate` |
+| `trip.commands.v1.dlq` | Исходный ключ | Исходные заголовки и `dlq.reason`, `dlq.error`, `dlq.original_topic`, `dlq.original_partition`, `dlq.original_offset`, `dlq.occurred_at` |
+
+Команды одного водителя с ключом `driver_id` идут в одну партицию. Консьюмер
+берёт до 16 записей за чтение и обрабатывает до четырёх партиций параллельно.
+Внутри каждой всё идёт по оффсету. Для успешной команды, дубля или принятой
+брокером записи в DLQ коммитится оффсет следующего сообщения. При невозможности
+записать в DLQ или подтвердить оффсет данные остаются на повторную доставку.
+Перечитывание после сбоя возможно по модели at-least-once.
+
+Таблица `processed_commands` защищает от дублей. Транзакция заранее получает
+UUID будущей поездки, резервирует первичный ключ `command_id` через
+`ON CONFLICT DO NOTHING`, затем сохраняет поездку и историю. Внешний ключ на
+поездку проверяется при коммите, когда поездка уже есть. При конфликте
+`command_id` вставка пропускается, а при ошибке создания вся транзакция
+откатывается. Если команда новая, но водитель занят, это отдельный конфликт
+и команда отправляется в DLQ.
+
+Событие завершения публикуется **после** коммита поездки. `event_id` генерируется
+один раз и совпадает в JSON и заголовке. При недоступности брокера публикация
+может завершиться ошибкой, а при падении процесса между коммитом и отправкой
+она может вообще не начаться. В обоих случаях поездка остаётся завершённой.
+Ошибка отправки видна в логе и `tripgo.events.published{result="error"}`.
+
+W3C TraceContext проходит в метаданных gRPC и заголовках Kafka. Спан
+`publish` создаёт контекст для записи, а `consume` продолжает его. Метрики показывают
+gRPC-коды, длительность публикации, результаты обработки и лаг группы.
+
+Для ручной проверки откройте Redpanda Console из `tripgoctl connect`.
+Пример валидной команды есть в [контракте событий](contracts/events/README.md).
+Опубликуйте одну команду дважды с ключом `driver_id`, затем отправьте битое
+сообщение и откройте DLQ. Для сдачи приложите
+[скриншот DLQ](docs/screenshots/lab4-redpanda-dlq.png).
+
+---
+
 # TripGo — лабораторная работа 3
 
 Сервис сохраняет координаты и отдаёт маршрут поездки через
 `POST /api/v1/trips/{tripId}/positions` и `GET /api/v1/trips/{tripId}/positions`.
 Запись разрешена во время активной поездки. Маршрут доступен и после завершения,
 точки идут по `recorded_at`, при равенстве по `id`.
-
-## Запуск ЛР3
-
-Нужны Go 1.27.1+, Docker с Buildx, `tripgoctl` и `golangci-lint`. Для установки
-`tripgoctl` см. раздел ЛР1 ниже. Buildx проверяется командой `docker buildx version`.
-
-```sh
-tripgoctl environment start
-tripgoctl connect
-make migrate
-make test
-make test-integration
-make lint
-make run
-```
 
 Если локальный кластер ещё не запущен, сначала выполните `tripgoctl cluster start`.
 Команда `make generate` обновляет OpenAPI-код и моки.
