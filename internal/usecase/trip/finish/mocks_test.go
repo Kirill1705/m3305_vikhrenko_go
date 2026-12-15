@@ -160,6 +160,44 @@ func (mr *MockeventsMockRecorder) Completed(arg0, arg1 any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Completed", reflect.TypeOf((*Mockevents)(nil).Completed), arg0, arg1)
 }
 
+// Mockoutbox is a mock of outbox interface.
+type Mockoutbox struct {
+	ctrl     *gomock.Controller
+	recorder *MockoutboxMockRecorder
+	isgomock struct{}
+}
+
+// MockoutboxMockRecorder is the mock recorder for Mockoutbox.
+type MockoutboxMockRecorder struct {
+	mock *Mockoutbox
+}
+
+// NewMockoutbox creates a new mock instance.
+func NewMockoutbox(ctrl *gomock.Controller) *Mockoutbox {
+	mock := &Mockoutbox{ctrl: ctrl}
+	mock.recorder = &MockoutboxMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *Mockoutbox) EXPECT() *MockoutboxMockRecorder {
+	return m.recorder
+}
+
+// AddCompleted mocks base method.
+func (m *Mockoutbox) AddCompleted(arg0 context.Context, arg1 trip.Trip) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AddCompleted", arg0, arg1)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// AddCompleted indicates an expected call of AddCompleted.
+func (mr *MockoutboxMockRecorder) AddCompleted(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddCompleted", reflect.TypeOf((*Mockoutbox)(nil).AddCompleted), arg0, arg1)
+}
+
 // MockpositionRequests is a mock of positionRequests interface.
 type MockpositionRequests struct {
 	ctrl     *gomock.Controller

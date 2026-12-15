@@ -30,6 +30,7 @@ import (
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/infra/postgres"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/infra/postgres/transaction"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/infra/telemetry"
+	outboxrepo "github.com/Kirill1705/m3305_vikhrenko_go/internal/repository/outbox"
 	repository "github.com/Kirill1705/m3305_vikhrenko_go/internal/repository/trip"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/subscriptions"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/usecase/trip/create"
@@ -37,6 +38,7 @@ import (
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/usecase/trip/finish"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/usecase/trip/get"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/usecase/trip/listpositions"
+	"github.com/Kirill1705/m3305_vikhrenko_go/internal/worker/outbox"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/worker/positions"
 )
 
@@ -89,7 +91,7 @@ func New(ctx context.Context, cfg config.Config) (_ *Application, err error) {
 	if err != nil {
 		return nil, err
 	}
-	pushClient, err = push.New(cfg.Positions.PushAddr, cfg.Positions.PushTimeout, pushObserve)
+	pushClient, err = push.New(cfg.Positions, cfg.Resilience, pushObserve, rpcMeter, signals.Logger)
 	if err != nil {
 		return nil, err
 	}
@@ -105,11 +107,11 @@ func New(ctx context.Context, cfg config.Config) (_ *Application, err error) {
 	getUsecase := get.New(repo)
 	kafkaTracer := signals.Traces.Tracer("tripgo/kafka")
 	kafkaMeter := signals.Metrics.Meter("tripgo/kafka")
-	publisher, err = kafka.NewPublisher(cfg.Messaging.Brokers, cfg.Messaging.Timeout, kafkaTracer, kafkaMeter)
+	publisher, err = kafka.NewPublisher(cfg.Messaging, cfg.Resilience, kafkaTracer, kafkaMeter, signals.Logger)
 	if err != nil {
 		return nil, err
 	}
-	kafkaEvents, err := kafka.NewEvents(publisher, cfg.Messaging.EventsTopic, signals.Logger, kafkaMeter)
+	kafkaEvents, err := kafka.NewEvents(publisher, cfg.Messaging.EventsTopic, kafkaMeter)
 	if err != nil {
 		return nil, err
 	}
@@ -122,8 +124,15 @@ func New(ctx context.Context, cfg config.Config) (_ *Application, err error) {
 	}
 
 	watch := subscriptions.New()
-	events := tripEvents{signals: signals, kafka: kafkaEvents, watch: watch}
-	finishUsecase := finish.New(repo, tx, events, positionPool)
+	events := tripEvents{signals: signals, watch: watch}
+	pending := outboxrepo.New(pool, cfg.DatabaseQueryTimeout)
+	finishUsecase := finish.New(repo, tx, events, positionPool, pending)
+	outboxTx := transaction.NewTransactionManager(pool, cfg.Messaging.Timeout+2*cfg.DatabaseQueryTimeout)
+	outboxPublisher, err := outbox.New(cfg.Outbox, pending, outboxTx, kafkaEvents, cfg.Resilience.Backoff,
+		signals.Logger, signals.Metrics.Meter("tripgo/outbox"))
+	if err != nil {
+		return nil, err
+	}
 	savePosition := createposition.New(repo, tx, positionPool, events)
 	listPositions := listpositions.New(repo)
 	handler, err := transport.NewHandler(transport.Dependencies{
@@ -155,5 +164,6 @@ func New(ctx context.Context, cfg config.Config) (_ *Application, err error) {
 		server: server, pool: pool, telemetry: signals, cfg: cfg, cancelRequests: cancelRequests,
 		positionPool: positionPool, push: pushClient,
 		rpc: rpc, rpcHealth: rpcHealth, watch: watch, publisher: publisher, consumer: consumer,
+		outbox: outboxPublisher,
 	}, nil
 }

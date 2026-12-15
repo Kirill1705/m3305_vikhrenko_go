@@ -24,6 +24,7 @@ import (
 	domain "github.com/Kirill1705/m3305_vikhrenko_go/internal/domain/trip"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/infra/kafka"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/infra/postgres/transaction"
+	"github.com/Kirill1705/m3305_vikhrenko_go/internal/infra/retry"
 	repository "github.com/Kirill1705/m3305_vikhrenko_go/internal/repository/trip"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/usecase/trip/create"
 )
@@ -80,12 +81,15 @@ func TestKafkaCommandCreatesOnlyOneTrip(t *testing.T) {
 	})
 	tracer := provider.Tracer("test")
 	meter := noop.NewMeterProvider().Meter("test")
-	writer, err := kafka.NewPublisher(cfg.Brokers, cfg.Timeout, tracer, meter)
+	logger := slog.New(slog.DiscardHandler)
+	writer, err := kafka.NewPublisher(cfg, config.Resilience{
+		Backoff: retry.Backoff{MaxAttempts: 1}, BrokerAttemptTimeout: cfg.Timeout,
+	}, tracer, meter, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(writer.Close)
-	consumer, err := tripcommands.New(cfg, creator, writer, slog.New(slog.DiscardHandler), tracer, meter)
+	consumer, err := tripcommands.New(cfg, creator, writer, logger, tracer, meter)
 	if err != nil {
 		t.Fatal(err)
 	}
