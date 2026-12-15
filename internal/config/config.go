@@ -35,6 +35,8 @@ type Config struct {
 	DatabaseQueryTimeout    time.Duration
 	IdempotencyTTL          time.Duration
 	Positions               Positions
+	Resilience              Resilience
+	Outbox                  Outbox
 }
 
 func Load() (Config, error) {
@@ -133,6 +135,14 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.Positions, err = loadPositions()
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.Resilience, err = loadResilience()
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.Outbox, err = loadOutbox()
 	if err != nil {
 		return Config{}, err
 	}

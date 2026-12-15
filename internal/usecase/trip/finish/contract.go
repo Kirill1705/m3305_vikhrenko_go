@@ -22,6 +22,10 @@ type events interface {
 	Completed(context.Context, domain.Trip)
 }
 
+type outbox interface {
+	AddCompleted(context.Context, domain.Trip) error
+}
+
 type positionRequests interface {
 	Cancel(context.Context, uuid.UUID)
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/infra/kafka"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/infra/telemetry"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/subscriptions"
+	"github.com/Kirill1705/m3305_vikhrenko_go/internal/worker/outbox"
 	"github.com/Kirill1705/m3305_vikhrenko_go/internal/worker/positions"
 )
 
@@ -33,6 +34,9 @@ type Application struct {
 	watch          *subscriptions.Positions
 	publisher      *kafka.Publisher
 	consumer       *tripcommands.Consumer
+	outbox         *outbox.Publisher
+	cancelOutbox   context.CancelFunc
+	outboxDone     chan struct{}
 }
 
 func (app *Application) Run(ctx context.Context) error {
@@ -49,6 +53,13 @@ func (app *Application) Run(ctx context.Context) error {
 
 	app.positionPool.Start(context.WithoutCancel(ctx))
 	app.consumer.Start(context.WithoutCancel(ctx))
+	outboxCtx, cancelOutbox := context.WithCancel(context.WithoutCancel(ctx))
+	app.cancelOutbox = cancelOutbox
+	app.outboxDone = make(chan struct{})
+	go func() {
+		defer close(app.outboxDone)
+		app.outbox.Run(outboxCtx)
+	}()
 	serveErrors := make(chan error, 2)
 	go func() { serveErrors <- app.rpc.Serve(rpcListener) }()
 	go func() {
@@ -95,6 +106,14 @@ func (app *Application) stop(parent context.Context) error {
 	case <-ctx.Done():
 		app.rpc.Stop()
 		result = errors.Join(result, fmt.Errorf("shutdown gRPC: %w", ctx.Err()))
+	}
+	if app.cancelOutbox != nil {
+		app.cancelOutbox()
+		select {
+		case <-app.outboxDone:
+		case <-ctx.Done():
+			result = errors.Join(result, fmt.Errorf("stop outbox publisher: %w", ctx.Err()))
+		}
 	}
 	if err := app.consumer.Stop(ctx); err != nil {
 		result = errors.Join(result, fmt.Errorf("stop Kafka consumer: %w", err))
